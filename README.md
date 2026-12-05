@@ -43,6 +43,10 @@ pytest
 Set via environment variables or `.env` (see `.env.example`):
 `APP_NAME`, `API_HOST`, `API_PORT`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
 
+Public-demo protection (in-memory, single process): `DEMO_ENABLED` (kill switch),
+`RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, `DAILY_VISITOR_QUOTA`,
+`DAILY_LLM_LIMIT`, `COOKIE_SECURE`. `/`, `/health` and the API docs are exempt.
+
 ## Layout
 
 ```
