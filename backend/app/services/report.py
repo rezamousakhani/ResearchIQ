@@ -13,11 +13,15 @@ not caught here; the API layer maps them to HTTP responses. A reserved call
 that then fails at the provider still counts against the daily budget.
 """
 
+import logging
+
 from pydantic import BaseModel, ConfigDict
 
 from app.services.llm import LLMService, TokenUsage
 from app.services.research import ResearchService, ResearchSource, SourceStatus
 from app.services.usage import UsageLimiter
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_LANGUAGE = "English"
 MAX_SOURCE_CHARS = 3_000  # extracted text sent per source (at most 5 sources)
@@ -150,6 +154,13 @@ class ReportService:
         research = self._research.research(query)
         extracted = research.extracted_sources
         if not extracted:
+            logger.warning(
+                "event=report_generation_aborted reason=no_extracted_sources "
+                "search_results=%d extracted_pages=%d extraction_failures=%d",
+                len(research.sources),
+                len(extracted),
+                len(research.failed_sources),
+            )
             raise NoSourcesError("No sources could be extracted for this topic.")
 
         system_prompt = build_system_prompt(language)

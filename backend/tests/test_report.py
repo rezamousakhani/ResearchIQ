@@ -1,5 +1,6 @@
 """ReportService tests. Research, LLM and quota are all fakes: no network, no real API."""
 
+import logging
 from typing import Any
 
 import pytest
@@ -364,15 +365,23 @@ def test_report_does_not_contain_extracted_page_text() -> None:
 
 @pytest.mark.parametrize("sources", [[], [failed_source(1), failed_source(2)]])
 def test_no_extracted_sources_raises_without_llm_or_quota(
-    sources: list[ResearchSource],
+    sources: list[ResearchSource], caplog: pytest.LogCaptureFixture
 ) -> None:
     service, _, llm, limiter = make_service(sources)
 
-    with pytest.raises(NoSourcesError):
-        service.generate("topic")
+    with caplog.at_level(logging.WARNING, logger="app.services.report"):
+        with pytest.raises(NoSourcesError):
+            service.generate("SENSITIVE_QUERY")
 
     assert llm.calls == []
     assert limiter.reservations == 0
+    assert (
+        f"event=report_generation_aborted reason=no_extracted_sources "
+        f"search_results={len(sources)} extracted_pages=0 "
+        f"extraction_failures={len(sources)}"
+    ) in caplog.text
+    assert "SENSITIVE_QUERY" not in caplog.text
+    assert "failed.example.com" not in caplog.text
 
 
 # --- search errors ----------------------------------------------------

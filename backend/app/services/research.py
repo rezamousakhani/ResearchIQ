@@ -7,6 +7,7 @@ Failure semantics:
   with status `FAILED`, and the pipeline continues with the remaining pages.
 """
 
+import logging
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -18,6 +19,8 @@ from app.services.search import (
     SearchResult,
     SearchService,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SourceStatus(StrEnum):
@@ -75,12 +78,24 @@ class ResearchService:
         clean_query = self._validate_query(query)
         results = self._search_service.search(clean_query, max_results=MAX_RESULTS_LIMIT)
         sources = [self._extract_source(r) for r in results[:MAX_RESULTS_LIMIT]]
+        extracted_count = sum(s.status is SourceStatus.EXTRACTED for s in sources)
+        failed_count = sum(s.status is SourceStatus.FAILED for s in sources)
+        logger.info(
+            "event=research_extraction_completed search_results=%d extracted_pages=%d extraction_failures=%d",
+            len(sources),
+            extracted_count,
+            failed_count,
+        )
         return ResearchResult(query=clean_query, sources=sources)
 
     def _extract_source(self, result: SearchResult) -> ResearchSource:
         try:
             page = self._extractor.extract(result.url)
         except Exception as exc:  # one bad page must not abort the whole run
+            logger.warning(
+                "event=page_extraction_failed exception_class=%s",
+                type(exc).__name__,
+            )
             return ResearchSource(
                 search_result=result,
                 status=SourceStatus.FAILED,

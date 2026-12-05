@@ -1,5 +1,6 @@
 """Search service tests. All provider calls are mocked; no internet needed."""
 
+import logging
 from unittest.mock import Mock
 
 import pytest
@@ -115,6 +116,43 @@ def test_skips_malformed_results() -> None:
 def test_no_results_returns_empty_list() -> None:
     assert SearchService(text_search=lambda q, n: []).search("python") == []
     assert SearchService(text_search=lambda q, n: None).search("python") == []
+
+
+def test_search_logs_counts_without_sensitive_values(caplog: pytest.LogCaptureFixture) -> None:
+    sensitive_values = (
+        "SENSITIVE_QUERY",
+        "SENSITIVE_PAGE_TITLE",
+        "SENSITIVE_PAGE_CONTENT",
+        "https://example.com/private?token=SENSITIVE_URL",
+    )
+    raw = [
+        {"title": sensitive_values[1], "href": sensitive_values[3], "body": sensitive_values[2]},
+        {"title": "Invalid", "href": "javascript:void(0)", "body": ""},
+    ]
+
+    with caplog.at_level(logging.INFO, logger="app.services.search"):
+        SearchService(text_search=lambda q, n: raw).search(sensitive_values[0])
+
+    assert (
+        "event=search_attempt_completed attempt=1 raw_results=2 usable_results=1"
+        in caplog.text
+    )
+    assert all(value not in caplog.text for value in sensitive_values)
+
+
+def test_provider_failure_logs_exception_class_without_details(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.services.search"):
+        with pytest.raises(SearchProviderError):
+            SearchService(
+                text_search=raising(ConnectionError("SENSITIVE_EXCEPTION_MESSAGE"))
+            ).search("SENSITIVE_QUERY")
+
+    assert "event=search_provider_failed exception_class=ConnectionError" in caplog.text
+    assert "SENSITIVE_EXCEPTION_MESSAGE" not in caplog.text
+    assert "SENSITIVE_QUERY" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 def test_provider_no_results_exception_returns_empty_list() -> None:

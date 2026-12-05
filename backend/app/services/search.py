@@ -1,5 +1,6 @@
 """Web search service backed by DuckDuckGo via the `ddgs` package."""
 
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
@@ -8,6 +9,8 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException, TimeoutException
 from pydantic import BaseModel, ConfigDict
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_RESULTS = 5
 MAX_RESULTS_LIMIT = 5
@@ -86,8 +89,17 @@ class SearchService:
         """
         clean_query = self._validate_query(query)
         limit = self._validate_limit(max_results)
-        for attempt in [clean_query, *self._fallback_queries(clean_query)]:
-            results = self._normalize_all(self._fetch(attempt, limit), limit)
+        for attempt_number, attempt_query in enumerate(
+            [clean_query, *self._fallback_queries(clean_query)], start=1
+        ):
+            raw_results = self._fetch(attempt_query, limit)
+            results = self._normalize_all(raw_results, limit)
+            logger.info(
+                "event=search_attempt_completed attempt=%d raw_results=%d usable_results=%d",
+                attempt_number,
+                len(raw_results),
+                len(results),
+            )
             if results:
                 return results
         return []
@@ -99,14 +111,34 @@ class SearchService:
         try:
             return self._text_search(query, limit) or []
         except (TimeoutException, TimeoutError) as exc:
+            logger.warning(
+                "event=search_provider_failed exception_class=%s",
+                type(exc).__name__,
+            )
             raise SearchTimeoutError("The search provider timed out.") from exc
         except DDGSException as exc:
             if "no results" in str(exc).lower():
+                logger.warning(
+                    "event=search_provider_empty exception_class=%s",
+                    type(exc).__name__,
+                )
                 return []
+            logger.warning(
+                "event=search_provider_failed exception_class=%s",
+                type(exc).__name__,
+            )
             raise SearchProviderError("The search provider returned an error.") from exc
         except OSError as exc:
+            logger.warning(
+                "event=search_provider_failed exception_class=%s",
+                type(exc).__name__,
+            )
             raise SearchProviderError("A network error occurred during search.") from exc
         except Exception as exc:
+            logger.warning(
+                "event=search_provider_failed exception_class=%s",
+                type(exc).__name__,
+            )
             raise SearchProviderError("An unexpected search error occurred.") from exc
 
     @staticmethod

@@ -1,5 +1,6 @@
 """Research pipeline tests. Search and extraction are mocked; no network."""
 
+import logging
 from unittest.mock import Mock, call
 
 import pytest
@@ -176,6 +177,44 @@ def test_empty_search_results_return_empty_sources() -> None:
     assert outcome.extracted_sources == []
     assert outcome.failed_sources == []
     extractor.extract.assert_not_called()
+
+
+def test_extraction_logs_counts_and_exception_classes_without_sensitive_values(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    result = make_result(0)
+    exception_message = "SENSITIVE_EXCEPTION_MESSAGE"
+    service, _, _ = build([result], {result.url: RuntimeError(exception_message)})
+
+    with caplog.at_level(logging.INFO, logger="app.services.research"):
+        outcome = service.research("SENSITIVE_QUERY")
+
+    assert len(outcome.failed_sources) == 1
+    assert "event=page_extraction_failed exception_class=RuntimeError" in caplog.text
+    assert (
+        "event=research_extraction_completed search_results=1 "
+        "extracted_pages=0 extraction_failures=1"
+    ) in caplog.text
+    assert "SENSITIVE_QUERY" not in caplog.text
+    assert result.url not in caplog.text
+    assert exception_message not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_empty_search_logs_zero_extraction_failures(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    service, _, _ = build([])
+
+    with caplog.at_level(logging.INFO, logger="app.services.research"):
+        outcome = service.research("SENSITIVE_QUERY")
+
+    assert outcome.sources == []
+    assert (
+        "event=research_extraction_completed search_results=0 "
+        "extracted_pages=0 extraction_failures=0"
+    ) in caplog.text
+    assert "SENSITIVE_QUERY" not in caplog.text
 
 
 # --- invalid input -----------------------------------------------------------
