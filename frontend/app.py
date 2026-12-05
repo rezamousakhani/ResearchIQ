@@ -10,13 +10,14 @@ from typing import Any
 
 import httpx
 import streamlit as st
+import streamlit.components.v1 as components
 
 # `streamlit run frontend/app.py` puts frontend/ (not the repo root) on sys.path.
 _REPO_ROOT = str(Path(__file__).resolve().parents[1])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from frontend import report_view, theme  # noqa: E402
+from frontend import globe, report_view, theme  # noqa: E402
 
 PRODUCT_NAME = "ResearchIQ"
 REPORT_LANGUAGE = "English"
@@ -319,33 +320,42 @@ def _show_error(error: dict[str, str]) -> None:
 
 
 def _render_landing(error: dict[str, str] | None) -> None:
-    _html(f"<style>{theme.globe_css()}</style>\n<div class=\"riq-globe\" aria-hidden=\"true\"></div>")
     _render_topbar()
-    with st.container(key="riq-hero"):
-        _html(
-            '<div class="riq-eyebrow">Web research · Cited reports</div>'
-            '<h1 class="riq-hero-h1">Research any topic.<br>Get a cited brief.</h1>'
-            '<p class="riq-hero-p">ResearchIQ searches the web, reads up to five sources, '
-            "and writes a structured report where every claim points back to its source.</p>"
-        )
-        submitted, query = _search_form("hero")
-        status = st.container()
-        if error and not submitted:
-            with status:
-                _show_error(error)
-        with st.container(key="riq-pills"):
-            st.pills(
-                "Starter topics",
-                STARTER_TOPICS,
-                selection_mode="single",
-                key=STARTER_KEY,
-                label_visibility="collapsed",
-                on_change=_apply_starter_topic,
+    copy_column, globe_column = st.columns([1.12, 0.88], gap="medium")
+    with copy_column:
+        with st.container(key="riq-hero"):
+            _html(
+                '<div class="riq-eyebrow">Web research · Cited reports</div>'
+                '<h1 class="riq-hero-h1">Research any topic.<br>Get a cited brief.</h1>'
+                '<p class="riq-hero-p">ResearchIQ searches the web, reads up to five sources, '
+                "and writes a structured report where every claim points back to its source.</p>"
             )
-        _html(
-            '<div class="riq-trust"><span>Up to 5 web sources</span>'
-            "<span>Inline citations</span><span>Usage limits apply</span></div>"
-        )
+            submitted, query = _search_form("hero")
+            status = st.container()
+            if error and not submitted:
+                with status:
+                    _show_error(error)
+            with st.container(key="riq-pills"):
+                st.pills(
+                    "Starter topics",
+                    STARTER_TOPICS,
+                    selection_mode="single",
+                    key=STARTER_KEY,
+                    label_visibility="collapsed",
+                    on_change=_apply_starter_topic,
+                )
+            _html(
+                '<div class="riq-trust"><span>Up to 5 web sources</span>'
+                "<span>Inline citations</span><span>Usage limits apply</span></div>"
+            )
+    with globe_column:
+        with st.container(key="riq-globe"):
+            components.html(
+                globe.interactive_globe_html(),
+                height=500,
+                scrolling=False,
+                tab_index=-1,
+            )
     if submitted:
         _handle_submission(query, status)
 

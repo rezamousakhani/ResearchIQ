@@ -1,8 +1,10 @@
 """Frontend helper tests: pure functions only, no Streamlit and no network."""
 
+import json
+import math
 import re
 from html.parser import HTMLParser
-import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -249,19 +251,25 @@ def test_css_uses_the_approved_palette() -> None:
         assert value in css
 
 
-def test_globe_is_valid_deterministic_svg_without_scripts() -> None:
-    svg = globe.globe_svg()
+def test_globe_is_self_contained_and_has_reduced_motion_fallback() -> None:
+    html = globe.interactive_globe_html()
 
-    root = ET.fromstring(svg)
-    assert root.tag.endswith("svg")
-    assert "<script" not in svg and "href" not in svg
-    assert svg == globe.globe_svg()
-    assert len(svg) < 40_000
+    assert 'getContext("webgl"' in html
+    assert "prefers-reduced-motion: reduce" in html
+    assert 'aria-hidden="true"' in html and 'class="globe-fallback"' in html
+    assert "gl.drawArrays(gl.POINTS" in html
+    assert "__LAND_DOTS__" not in html
+    assert "https://" not in html and "<script src=" not in html
 
 
-def test_globe_css_embeds_a_data_uri_and_sits_behind_content() -> None:
-    css = theme.globe_css()
+def test_globe_land_points_are_valid_and_have_provenance() -> None:
+    project_root = Path(__file__).parents[2]
+    points = json.loads((project_root / "frontend/globe_land_dots.json").read_text())
 
-    assert "data:image/svg+xml;base64," in css
-    assert "pointer-events:none" in css and "z-index:-1" in css
-    assert "\n" not in css
+    assert len(points) > 10_000 and len(points) % 2 == 0
+    assert all(math.isfinite(value) for value in points)
+    assert all(-180 <= points[index] <= 180 for index in range(0, len(points), 2))
+    assert all(-90 <= points[index] <= 90 for index in range(1, len(points), 2))
+    notice = (project_root / "frontend/globe_data_notice.txt").read_text()
+    assert "public domain" in notice.lower()
+    assert "ca96624a56bd078437bca8184e78163e5039ad19" in notice

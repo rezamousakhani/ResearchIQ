@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from string import Template
 
-from frontend.globe import globe_data_uri
-
 TOKENS = {
     "bg": "#0A0F1A",
     "surface": "#0F1623",
@@ -45,7 +43,7 @@ html,body,.stApp{background:var(--bg)!important;color:var(--text)}
 header[data-testid="stHeader"]{background:transparent;height:0;min-height:0}
 [data-testid="stToolbar"],[data-testid="stDecoration"],[data-testid="stStatusWidget"],[data-testid="stHeaderActionElements"],footer,#MainMenu{display:none!important}
 [data-testid="stMainBlockContainer"],.block-container{max-width:1200px;padding:0 64px 72px!important;position:relative;z-index:1}
-[data-testid="stElementContainer"]:has(style),[data-testid="stElementContainer"]:has(.riq-globe){position:absolute;height:0;width:0;margin:0}
+[data-testid="stElementContainer"]:has(style){position:absolute;height:0;width:0;margin:0}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .riq-top{display:flex;justify-content:space-between;align-items:center;height:64px}
 .riq-wm{font:600 19px/1 var(--sans);letter-spacing:-.01em;color:var(--text)}
@@ -56,7 +54,9 @@ header[data-testid="stHeader"]{background:transparent;height:0;min-height:0}
 .stApp p.riq-hero-p{font:400 17px/1.6 var(--sans);color:var(--text2);max-width:560px;margin:24px 0 0}
 .stApp h1.riq-h1{font:700 40px/46px var(--sans);letter-spacing:-.02em;color:var(--text);margin:14px 0 0;padding:0;text-wrap:balance}
 .st-key-riq-hero{max-width:720px;padding-top:56px}
-.riq-trust{display:flex;flex-wrap:wrap;font:400 12px/1.9 var(--mono);letter-spacing:.02em;color:var(--muted);margin-top:40px}
+.st-key-riq-globe{margin-top:44px;margin-left:10px;min-width:0}
+.st-key-riq-globe iframe{display:block;border:0!important}
+.riq-trust{display:flex;flex-wrap:wrap;font:400 12px/1.9 var(--mono);letter-spacing:.02em;color:var(--muted);margin-top:14px}
 .riq-trust span+span::before{content:"│";margin:0 12px;color:var(--border-strong)}
 [class*="st-key-riq-search"] [data-testid="stForm"]{border:0;padding:0;background:transparent}
 [class*="st-key-riq-search"] [data-testid="stHorizontalBlock"]{gap:12px;align-items:stretch}
@@ -139,7 +139,8 @@ header[data-testid="stHeader"]{background:transparent;height:0;min-height:0}
 .stApp h1.riq-hero-h1{font-size:34px;line-height:40px}
 .stApp p.riq-hero-p{font-size:16px;margin-top:16px}
 .st-key-riq-search-hero{margin-top:24px}
-.riq-trust{margin-top:28px}
+.st-key-riq-globe{margin:8px 0 0;transform:none}
+.riq-trust{margin-top:12px}
 .stApp h1.riq-h1{font-size:28px;line-height:34px}
 .st-key-riq-download{justify-content:flex-start}
 .st-key-riq-report{margin-top:20px}
@@ -147,12 +148,6 @@ header[data-testid="stHeader"]{background:transparent;height:0;min-height:0}
 .stApp h2.riq-h2{font-size:20px;line-height:28px}
 .riq-rail-head{margin-top:20px}
 }
-""")
-
-_GLOBE = Template(r"""
-.riq-globe{position:fixed;right:-110px;top:70px;width:760px;height:760px;background:url("$uri") center/contain no-repeat;pointer-events:none;z-index:-1}
-@media (max-width:1100px){.riq-globe{right:-240px;opacity:.8}}
-@media (max-width:640px){.riq-globe{right:auto;left:-90px;top:auto;bottom:-130px;width:560px;height:560px;opacity:.7}}
 """)
 
 
@@ -163,8 +158,3 @@ def _minify(css: str) -> str:
 def build_css() -> str:
     """The full static stylesheet (fonts first, as `@import` requires)."""
     return _FONTS + _minify(_CSS.substitute(TOKENS))
-
-
-def globe_css() -> str:
-    """Landing-only rule that places the abstract globe behind the content."""
-    return _minify(_GLOBE.substitute(uri=globe_data_uri()))
