@@ -1,11 +1,14 @@
+![ResearchIQ — a dotted digital globe](docs/images/Hero.jpg)
+
 # ResearchIQ
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-22D3EE.svg)](LICENSE)
-
-![ResearchIQ's dotted Earth artwork in a dark navy and cyan palette](docs/images/Hero.jpg)
 
 ResearchIQ turns a topic into a structured Markdown brief grounded in web pages
 the application can extract.
+
+[![MIT License](https://img.shields.io/badge/License-MIT-22D3EE?style=flat)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Framework-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-UI-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
 
 I built ResearchIQ to bring search, source reading, and report drafting into one
 reviewable workflow. It returns a concise starting point with numbered
@@ -63,16 +66,20 @@ application. No product screenshot is included here.
 
 ```mermaid
 flowchart LR
-    User --> UI[Streamlit frontend]
-    UI -->|POST /research| API[FastAPI backend]
-    API -->|Search query| Search[ddgs web search]
-    Search -->|Normalized results| API
-    API -->|Source URLs| Extract[HTTPX + BeautifulSoup<br/>static page extraction]
-    Extract -->|Page text and metadata| API
-    API -->|Topic, source metadata, extracted text| LLM[Configured OpenAI-compatible<br/>LLM API]
-    LLM -->|Generated report| API
-    API -->|Structured report JSON| UI
-    UI -->|Report and source links| User
+    User[User] --> UI[Streamlit Frontend]
+    UI -->|POST /research| API
+    subgraph Backend["FastAPI backend operations"]
+        API[FastAPI Backend]
+        Search["Search Provider<br/>(ddgs)"]
+        Extract["Page Extraction<br/>(HTTPX + BeautifulSoup)"]
+        API -->|Search query| Search
+        Search -->|Normalized results and source URLs| Extract
+    end
+    Extract -->|Topic, source metadata, and extracted page content| LLM["Configured OpenAI-compatible LLM API"]
+    LLM -->|Generated report text| API
+    API --> Report[Structured Markdown Report]
+    Report -->|Report JSON| UI
+    UI --> User
 ```
 
 ## Technology
@@ -128,25 +135,49 @@ LICENSE
 These instructions use Ubuntu or another Linux shell. The backend and frontend
 run as separate processes.
 
+### 1. Clone the repository
+
 ```bash
 git clone https://github.com/rezamousakhani/ResearchIQ.git
 cd ResearchIQ
+```
+
+### 2. Create and activate a virtual environment
+
+```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
+```
+
+### 3. Install the project and development dependencies
+
+```bash
 python -m pip install -e ".[dev]"
+```
+
+### 4. Create the local backend configuration file
+
+```bash
 cp -n .env.example .env
 ```
 
-Edit `.env` locally and configure the required LLM credential and any
-provider-specific settings. Keep `.env` private; it is not a sample to publish.
-Then start the backend in one terminal:
+### 5. Configure the required credential
+
+```bash
+# Edit .env and set LLM_API_KEY using your preferred editor.
+# Keep the credential private and do not commit .env.
+```
+
+### 6. Start the backend in terminal one
+
+From the project directory:
 
 ```bash
 source .venv/bin/activate
 python -m app
 ```
 
-Start the Streamlit interface in a second terminal from the project directory:
+### 7. Start the frontend in terminal two
 
 ```bash
 source .venv/bin/activate
