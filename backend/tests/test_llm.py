@@ -305,3 +305,45 @@ def test_all_exceptions_share_a_base_class() -> None:
         InvalidLLMResponseError,
     ):
         assert issubclass(exc, LLMError)
+
+
+# --- reasoning effort -------------------------------------------------
+
+
+def capture_payloads(**generate_kwargs: Any) -> list[dict[str, Any]]:
+    payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, json=completion())
+
+    make_service(handler).generate("Hi", **generate_kwargs)
+    return payloads
+
+
+def test_payload_includes_low_reasoning_effort() -> None:
+    payloads = capture_payloads()
+
+    assert payloads[0]["reasoning_effort"] == "low"
+
+
+def test_reasoning_effort_is_sent_with_custom_parameters_and_system_prompt() -> None:
+    payloads = capture_payloads(system_prompt="Be brief.", temperature=0.9, max_tokens=64)
+
+    payload = payloads[0]
+    assert payload["reasoning_effort"] == "low"
+    assert payload["temperature"] == 0.9
+    assert payload["max_tokens"] == 64
+    assert [m["role"] for m in payload["messages"]] == ["system", "user"]
+
+
+def test_payload_keys_are_exactly_the_expected_ones() -> None:
+    payloads = capture_payloads()
+
+    assert set(payloads[0]) == {
+        "model",
+        "messages",
+        "temperature",
+        "max_tokens",
+        "reasoning_effort",
+    }

@@ -4,6 +4,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from app.api.protection import install_protection
+from app.api.research import router as research_router
 from app.api.routes import router
 from app.config import Settings, get_settings
 from app.services.usage import UsageLimiter
@@ -17,6 +18,7 @@ def create_app(
     app = FastAPI(title=settings.app_name, version="0.1.0", telemetry={"logs": False})
     install_protection(app, limiter or UsageLimiter(settings), settings)
     app.include_router(router)
+    app.include_router(research_router)
     return app
 
 

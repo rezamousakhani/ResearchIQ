@@ -3,7 +3,7 @@
 A lightweight AI-powered research intelligence platform. It will research a topic
 using web sources and generate structured, source-supported reports with an LLM.
 
-**Status:** Phase 1 – project skeleton only. No search or LLM calls yet.
+**Status:** The backend research API and Streamlit frontend are available.
 
 ## Stack
 
@@ -32,6 +32,19 @@ Frontend (http://localhost:8501):
 streamlit run frontend/app.py
 ```
 
+Ubuntu VPS (run each command separately; both services stay on loopback):
+
+```bash
+PYTHONPATH=backend .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+API_BASE_URL=http://127.0.0.1:8000 .venv/bin/python -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
+```
+
+## API
+
+`POST /research` with JSON `{"query": "...", "language": "English"}` (`language`:
+`English` or `Persian`, default `English`) returns a cited Markdown report, source
+metadata and token usage. Requires `LLM_API_KEY`.
+
 ## Test
 
 ```powershell
@@ -42,6 +55,8 @@ pytest
 
 Set via environment variables or `.env` (see `.env.example`):
 `APP_NAME`, `API_HOST`, `API_PORT`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
+The frontend backend URL is configured with `API_BASE_URL` (defaults to
+`http://127.0.0.1:8000`).
 
 Public-demo protection (in-memory, single process): `DEMO_ENABLED` (kill switch),
 `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, `DAILY_VISITOR_QUOTA`,

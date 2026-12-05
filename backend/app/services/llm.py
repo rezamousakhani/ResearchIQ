@@ -19,6 +19,9 @@ DEFAULT_TIMEOUT_SECONDS = 60
 CONNECT_TIMEOUT_SECONDS = 10
 MIN_TEMPERATURE = 0.0
 MAX_TEMPERATURE = 2.0
+# Without this, reasoning models can spend all of max_tokens on reasoning and
+# return empty content.
+REASONING_EFFORT = "low"
 
 
 class LLMError(Exception):
@@ -106,6 +109,7 @@ class LLMService:
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
+            "reasoning_effort": REASONING_EFFORT,
         }
         response = self._post(payload, api_key)
         return self._parse(response)
