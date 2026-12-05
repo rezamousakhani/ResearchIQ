@@ -1,9 +1,9 @@
 # ResearchIQ
 
-A lightweight AI-powered research intelligence platform. It will research a topic
-using web sources and generate structured, source-supported reports with an LLM.
+A lightweight AI-powered research intelligence platform. It researches a topic
+using web sources and generates structured, source-supported reports with an LLM.
 
-**Status:** The backend research API and Streamlit frontend are available.
+**Status:** The backend research API and the Streamlit frontend are available.
 
 ## Stack
 
@@ -43,7 +43,7 @@ API_BASE_URL=http://127.0.0.1:8000 .venv/bin/python -m streamlit run frontend/ap
 
 `POST /research` with JSON `{"query": "...", "language": "English"}` (`language`:
 `English` or `Persian`, default `English`) returns a cited Markdown report, source
-metadata and token usage. Requires `LLM_API_KEY`.
+metadata and token usage. Requires `LLM_API_KEY`. The web interface is English only.
 
 ## Test
 
@@ -62,12 +62,31 @@ Public-demo protection (in-memory, single process): `DEMO_ENABLED` (kill switch)
 `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, `DAILY_VISITOR_QUOTA`,
 `DAILY_LLM_LIMIT`, `COOKIE_SECURE`. `/`, `/health` and the API docs are exempt.
 
+## Frontend design notes
+
+Dark "research terminal" interface, English only, built with plain Streamlit.
+
+- `frontend/app.py`: API client (unchanged behavior) and the page views.
+- `frontend/theme.py`: design tokens and all CSS. Every Streamlit-specific selector
+  (`data-testid`, `st-key-*`) lives here, so a Streamlit upgrade only needs fixes here.
+- `frontend/report_view.py`: pure, tested helpers (report splitting, citation links,
+  escaped HTML fragments, filenames).
+- `frontend/globe.py`: the decorative globe, a static SVG generated with the
+  standard library.
+- Web and LLM text is never injected as raw HTML: the report is rendered by
+  `st.markdown` without `unsafe_allow_html`, and every dynamic value in our own
+  markup is escaped.
+- Fonts (Inter, JetBrains Mono) load from Google Fonts with system fallbacks.
+- Mobile detection uses the User-Agent to collapse the sources panel by default;
+  layout itself is CSS-only.
+
 ## Layout
 
 ```
-backend/app/        FastAPI app, config
-backend/app/api/    HTTP routes
-backend/app/services/  business logic (empty for now)
-backend/tests/      pytest tests
-frontend/           Streamlit UI
+backend/app/           FastAPI app, config
+backend/app/api/       HTTP routes
+backend/app/services/  search, extraction, research, LLM, report, usage limits
+backend/tests/         pytest tests
+frontend/              Streamlit UI (app, theme, report_view, globe)
+.streamlit/config.toml Streamlit theme
 ```

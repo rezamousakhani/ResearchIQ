@@ -1,0 +1,9 @@
+# Theme only. No server, port or address settings: deployment is unchanged.
+# The same palette is also applied by frontend/theme.py, so the UI stays correct
+# even if Streamlit is started from a directory where this file is not picked up.
+[theme]
+base = "dark"
+primaryColor = "#22D3EE"
+backgroundColor = "#0A0F1A"
+secondaryBackgroundColor = "#0F1623"
+textColor = "#E6EDF7"

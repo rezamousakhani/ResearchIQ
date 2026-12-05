@@ -1,19 +1,42 @@
 """ResearchIQ Streamlit frontend."""
 
 import os
+import sys
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from math import ceil
+from pathlib import Path
 from typing import Any
 
 import httpx
 import streamlit as st
 
+# `streamlit run frontend/app.py` puts frontend/ (not the repo root) on sys.path.
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from frontend import report_view, theme  # noqa: E402
+
+PRODUCT_NAME = "ResearchIQ"
+REPORT_LANGUAGE = "English"
 DEFAULT_API_BASE_URL = "http://127.0.0.1:8000"
 API_CLIENT_STATE_KEY = "researchiq_api_client"
 API_BASE_URL_STATE_KEY = "researchiq_api_base_url"
 RESULT_STATE_KEY = "researchiq_last_result"
+ERROR_STATE_KEY = "researchiq_last_error"
+QUERY_KEY = "research-query"
+STARTER_KEY = "riq-starter"
 API_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
+
+STARTER_TOPICS = (
+    "Solid-state batteries",
+    "Global semiconductor supply chain",
+    "CRISPR gene therapy advances",
+    "Offshore wind energy outlook",
+)
+LOADING_MESSAGE = "Reading sources and writing your report. This can take up to a minute."
+SEARCH_PLACEHOLDER = "Enter a topic, e.g. solid-state batteries"
 
 HTTP_ERROR_MESSAGES = {
     422: "The request was invalid or no usable sources were found.",
@@ -213,111 +236,227 @@ def format_token_usage(usage: object) -> str:
     return " | ".join(values)
 
 
-def _render_rtl_styles(input_language: str, report_language: str | None) -> None:
-    rules = []
-    if input_language == "Persian":
-        rules.append(
-            """
-            .st-key-research-query input {
-                direction: rtl;
-                text-align: right;
-            }
-            """
-        )
-    if report_language == "Persian":
-        rules.append(
-            """
-            .st-key-report-output,
-            .st-key-source-list {
-                direction: rtl;
-                text-align: right;
-            }
-            .st-key-report-output [data-testid="stMarkdownContainer"] {
-                direction: rtl;
-                text-align: right;
-            }
-            """
-        )
-    if not rules:
-        return
-    st.markdown(
-        f"""
-        <style>
-        {"".join(rules)}
-        </style>
-        """,
-        unsafe_allow_html=True,
+# --- presentation ---------------------------------------------------------
+# Everything below only presents data. Dynamic text is either rendered by
+# st.markdown *without* unsafe_allow_html (report body) or passed through the
+# escaping helpers in report_view before being placed in our own static markup.
+
+
+def _html(fragment: str) -> None:
+    st.markdown(fragment, unsafe_allow_html=True)
+
+
+def _is_mobile() -> bool:
+    try:
+        return report_view.looks_mobile(st.context.headers.get("user-agent", ""))
+    except Exception:  # headers unavailable (older Streamlit, tests)
+        return False
+
+
+def _apply_starter_topic() -> None:
+    """Pill callback: fill the input only. Never submits (saves quota)."""
+    topic = st.session_state.get(STARTER_KEY)
+    if topic:
+        st.session_state[QUERY_KEY] = topic
+        st.session_state[STARTER_KEY] = None
+
+
+def _render_topbar() -> None:
+    _html(
+        '<div class="riq-top"><span class="riq-wm">Research<b>IQ</b></span>'
+        '<span class="riq-demo">Public demo</span></div>'
     )
 
 
-def _render_result(result: dict[str, Any]) -> None:
-    st.subheader("Research report")
-    with st.container(key="report-output"):
-        st.markdown(result["report_markdown"])
+def _search_form(variant: str) -> tuple[bool, str]:
+    """The research form; `variant` is "hero" (landing) or "compact" (report)."""
+    with st.container(key=f"riq-search-{variant}"):
+        with st.form("research-form"):
+            field, action = st.columns([6, 1.4])
+            with field:
+                query = st.text_input(
+                    "Research topic",
+                    placeholder=SEARCH_PLACEHOLDER,
+                    max_chars=300,
+                    key=QUERY_KEY,
+                    label_visibility="collapsed",
+                )
+            with action:
+                submitted = st.form_submit_button(
+                    "Research", type="primary", use_container_width=True
+                )
+    return submitted, query
 
-    extracted, failed = st.columns(2)
-    extracted.metric("Sources extracted", result["extracted_sources"])
-    failed.metric("Sources failed", result["failed_sources"])
 
-    st.subheader("Sources")
-    with st.container(key="source-list"):
-        for source in result["sources"]:
-            number = source["number"]
-            prefix = f"[{number}] " if number is not None else ""
-            st.text(f"{prefix}{source['title']}")
-            st.caption(f"Status: {source['status']}")
-            if source["url"]:
-                st.link_button("Open source", source["url"])
+def _handle_submission(query: str, status: Any) -> None:
+    """Run one research request, store the outcome, then rerun to switch views."""
+    st.session_state.pop(RESULT_STATE_KEY, None)
+    st.session_state.pop(ERROR_STATE_KEY, None)
+
+    if not query.strip():
+        st.session_state[ERROR_STATE_KEY] = {
+            "message": "Enter a research topic before submitting.",
+            "hint": "Try one of the starter topics below.",
+        }
+        st.rerun()
+
+    try:
+        with status:
+            with st.spinner(LOADING_MESSAGE):
+                result = request_research(get_api_client(), query.strip(), REPORT_LANGUAGE)
+    except ResearchAPIError as exc:
+        st.session_state[ERROR_STATE_KEY] = {
+            "message": exc.user_message(),
+            "hint": report_view.error_hint(exc.status_code),
+        }
+    else:
+        st.session_state[RESULT_STATE_KEY] = result
+    st.rerun()
+
+
+def _show_error(error: dict[str, str]) -> None:
+    _html(report_view.notice_html(error["message"], error.get("hint", "")))
+
+
+def _render_landing(error: dict[str, str] | None) -> None:
+    _html(f"<style>{theme.globe_css()}</style>\n<div class=\"riq-globe\" aria-hidden=\"true\"></div>")
+    _render_topbar()
+    with st.container(key="riq-hero"):
+        _html(
+            '<div class="riq-eyebrow">Web research · Cited reports</div>'
+            '<h1 class="riq-hero-h1">Research any topic.<br>Get a cited brief.</h1>'
+            '<p class="riq-hero-p">ResearchIQ searches the web, reads up to five sources, '
+            "and writes a structured report where every claim points back to its source.</p>"
+        )
+        submitted, query = _search_form("hero")
+        status = st.container()
+        if error and not submitted:
+            with status:
+                _show_error(error)
+        with st.container(key="riq-pills"):
+            st.pills(
+                "Starter topics",
+                STARTER_TOPICS,
+                selection_mode="single",
+                key=STARTER_KEY,
+                label_visibility="collapsed",
+                on_change=_apply_starter_topic,
+            )
+        _html(
+            '<div class="riq-trust"><span>Up to 5 web sources</span>'
+            "<span>Inline citations</span><span>Usage limits apply</span></div>"
+        )
+    if submitted:
+        _handle_submission(query, status)
+
+
+def _render_report_body(result: dict[str, Any]) -> None:
+    numbers = report_view.cited_numbers(result["sources"])
+    markdown = result["report_markdown"]
+    parts = report_view.split_report(markdown)
+    summary_index = next(
+        (i for i, s in enumerate(parts.sections) if report_view.is_summary(s.title)), None
+    )
+
+    def linked(text: str) -> str:
+        return report_view.link_citations(text, numbers)
+
+    with st.container(key="riq-report"):
+        if summary_index is None:  # unexpected shape: show everything, split nothing
+            st.markdown(linked(markdown))
+            return
+        if parts.preamble:
+            st.markdown(linked(parts.preamble))
+        number = 0
+        last = len(parts.sections) - 1
+        for index, section in enumerate(parts.sections):
+            if index == summary_index:
+                with st.container(key="riq-summary"):
+                    _html('<div class="riq-eyebrow">Executive Summary</div>')
+                    st.markdown(linked(section.body))
+            elif index == last and report_view.is_references(section.title):
+                with st.expander("Reference list (as written by the model)"):
+                    st.markdown(section.body)
             else:
-                st.caption("Source URL unavailable.")
+                number += 1
+                _html(report_view.section_heading_html(number, section.title))
+                st.markdown(linked(section.body))
+    _html(
+        '<div class="riq-foot">AI-generated from the sources shown. '
+        "Verify important claims against the original pages.</div>"
+    )
 
-    st.subheader("Token usage")
-    st.write(format_token_usage(result.get("usage")))
+
+def _render_sources(result: dict[str, Any], mobile: bool) -> None:
+    sources = result["sources"]
+    cards = report_view.source_cards_html(sources) + report_view.failed_sources_html(sources)
+    extracted, failed = result["extracted_sources"], result["failed_sources"]
+    if mobile:
+        with st.expander(f"Sources · {extracted} read · {failed} failed", expanded=False):
+            _html(cards)
+    else:
+        _html(
+            '<div class="riq-rail-head"><span class="riq-eyebrow">Sources</span>'
+            f'<span class="riq-rail-count">{extracted} read</span></div>{cards}'
+        )
+    with st.expander("Run details"):
+        _html(
+            report_view.run_details_html(
+                extracted,
+                failed,
+                str(result["language"]),
+                format_token_usage(result.get("usage")),
+            )
+        )
+
+
+def _render_report(result: dict[str, Any]) -> None:
+    _render_topbar()
+    submitted, query = _search_form("compact")
+    status = st.container()
+
+    extracted, failed = result["extracted_sources"], result["failed_sources"]
+    heading, action = st.columns([4, 1], vertical_alignment="bottom")
+    with heading:
+        _html(
+            '<div class="riq-eyebrow" style="margin-top:40px">Research brief · '
+            f"{report_view.esc(report_view.coverage_label(extracted, failed))}</div>"
+        )
+    with action:
+        with st.container(key="riq-download"):
+            st.download_button(
+                "Download Markdown",
+                data=report_view.build_markdown_export(result["query"], result["report_markdown"]),
+                file_name=report_view.report_filename(result["query"]),
+                mime="text/markdown",
+                icon=":material/download:",
+                key="riq-download-button",
+            )
+    _html(f'<h1 class="riq-h1">{report_view.esc(result["query"])}</h1>')
+
+    main_col, rail_col = st.columns([7, 3], gap="large")
+    with main_col:
+        _render_report_body(result)
+    with rail_col:
+        _render_sources(result, _is_mobile())
+
+    if submitted:
+        _handle_submission(query, status)
 
 
 def main() -> None:
-    st.set_page_config(page_title="ResearchIQ", page_icon="🔎")
-    st.title("ResearchIQ")
-    st.write(
-        "Research a topic using web sources and generate a cited report."
+    st.set_page_config(
+        page_title=PRODUCT_NAME,
+        page_icon=":material/travel_explore:",
+        layout="wide",
     )
-
-    with st.form("research-form"):
-        query = st.text_input(
-            "Research topic",
-            placeholder="e.g. Solid-state batteries",
-            max_chars=300,
-            key="research-query",
-        )
-        language = st.selectbox(
-            "Report language",
-            options=("English", "Persian"),
-            index=0,
-            key="research-language",
-        )
-        submitted = st.form_submit_button("Research", type="primary")
-
-    if submitted:
-        st.session_state.pop(RESULT_STATE_KEY, None)
-        if not query.strip():
-            st.error("Enter a research topic before submitting.")
-            return
-
-        try:
-            with st.spinner("Researching your topic..."):
-                result = request_research(get_api_client(), query.strip(), language)
-        except ResearchAPIError as exc:
-            st.error(exc.user_message())
-        else:
-            st.session_state[RESULT_STATE_KEY] = result
+    _html(f"<style>{theme.build_css()}</style>")
 
     result = st.session_state.get(RESULT_STATE_KEY)
-    _render_rtl_styles(
-        language,
-        result.get("language") if result is not None else None,
-    )
     if result is not None:
-        _render_result(result)
+        _render_report(result)
+    else:
+        _render_landing(st.session_state.get(ERROR_STATE_KEY))
 
 
 if __name__ == "__main__":
