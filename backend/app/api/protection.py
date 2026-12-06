@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.config import Settings
+from app.diagnostics import request_id_context
 from app.services.usage import UsageLimiter, UsageLimitError
 
 VISITOR_COOKIE = "researchiq_visitor"
@@ -57,25 +58,31 @@ def install_protection(app: FastAPI, limiter: UsageLimiter, settings: Settings) 
         if request.url.path in EXEMPT_PATHS:
             return await call_next(request)
 
-        cookie_value = request.cookies.get(VISITOR_COOKIE, "")
-        is_new_visitor = _VISITOR_ID_PATTERN.fullmatch(cookie_value) is None
-        visitor_id = uuid4().hex if is_new_visitor else cookie_value
-
+        request_id = uuid4().hex
+        request_id_token = request_id_context.set(request_id)
         try:
-            limiter.admit(client_ip(request), visitor_id)
-        except UsageLimitError as exc:
-            response: Response = error_response(exc)
-        else:
-            response = await call_next(request)
+            cookie_value = request.cookies.get(VISITOR_COOKIE, "")
+            is_new_visitor = _VISITOR_ID_PATTERN.fullmatch(cookie_value) is None
+            visitor_id = uuid4().hex if is_new_visitor else cookie_value
 
-        if is_new_visitor:
-            response.set_cookie(
-                VISITOR_COOKIE,
-                visitor_id,
-                max_age=COOKIE_MAX_AGE_SECONDS,
-                httponly=True,
-                samesite="lax",
-                secure=settings.cookie_secure,
-                path="/",
-            )
-        return response
+            try:
+                limiter.admit(client_ip(request), visitor_id)
+            except UsageLimitError as exc:
+                response: Response = error_response(exc)
+            else:
+                response = await call_next(request)
+
+            response.headers["X-Request-ID"] = request_id
+            if is_new_visitor:
+                response.set_cookie(
+                    VISITOR_COOKIE,
+                    visitor_id,
+                    max_age=COOKIE_MAX_AGE_SECONDS,
+                    httponly=True,
+                    samesite="lax",
+                    secure=settings.cookie_secure,
+                    path="/",
+                )
+            return response
+        finally:
+            request_id_context.reset(request_id_token)

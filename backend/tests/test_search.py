@@ -3,9 +3,11 @@
 import logging
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from ddgs.exceptions import DDGSException, TimeoutException
 
+from app.diagnostics import request_id_context
 from app.services import search as search_module
 from app.services.extraction import ExtractedPage, PageExtractor
 from app.services.research import ResearchService, SourceStatus
@@ -134,7 +136,8 @@ def test_search_logs_counts_without_sensitive_values(caplog: pytest.LogCaptureFi
         SearchService(text_search=lambda q, n: raw).search(sensitive_values[0])
 
     assert (
-        "event=search_attempt_completed attempt=1 raw_results=2 usable_results=1"
+        "event=search_attempt_completed request_id=- attempt=1 "
+        "raw_results=2 usable_results=1"
         in caplog.text
     )
     assert all(value not in caplog.text for value in sensitive_values)
@@ -149,9 +152,38 @@ def test_provider_failure_logs_exception_class_without_details(
                 text_search=raising(ConnectionError("SENSITIVE_EXCEPTION_MESSAGE"))
             ).search("SENSITIVE_QUERY")
 
-    assert "event=search_provider_failed exception_class=ConnectionError" in caplog.text
+    assert (
+        "event=search_provider_failed request_id=- "
+        "exception_class=ConnectionError status_code=None"
+    ) in caplog.text
     assert "SENSITIVE_EXCEPTION_MESSAGE" not in caplog.text
     assert "SENSITIVE_QUERY" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_provider_http_failure_logs_status_and_request_id_without_details(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    request = httpx.Request("GET", "https://search.example/private?token=SENSITIVE")
+    response = httpx.Response(503, request=request)
+    error = httpx.HTTPStatusError(
+        "SENSITIVE_RESPONSE_BODY", request=request, response=response
+    )
+    token = request_id_context.set("safe-test-request-id")
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.services.search"):
+            with pytest.raises(SearchProviderError):
+                SearchService(text_search=raising(error)).search("SENSITIVE_QUERY")
+    finally:
+        request_id_context.reset(token)
+
+    assert (
+        "event=search_provider_failed request_id=safe-test-request-id "
+        "exception_class=HTTPStatusError status_code=503"
+    ) in caplog.text
+    assert "SENSITIVE" not in caplog.text
+    assert "SENSITIVE_QUERY" not in caplog.text
+    assert "search.example" not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
 
 

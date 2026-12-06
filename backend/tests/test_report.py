@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from app.config import Settings
+from app.diagnostics import request_id_context
 from app.services.extraction import ExtractedPage
 from app.services.llm import (
     InvalidLLMResponseError,
@@ -377,6 +378,7 @@ def test_no_extracted_sources_raises_without_llm_or_quota(
     assert limiter.reservations == 0
     assert (
         f"event=report_generation_aborted reason=no_extracted_sources "
+        f"request_id=- "
         f"search_results={len(sources)} extracted_pages=0 "
         f"extraction_failures={len(sources)}"
     ) in caplog.text
@@ -425,12 +427,30 @@ def test_llm_errors_propagate_unchanged(error: Exception) -> None:
         service.generate("topic")
 
 
-def test_llm_failure_after_reservation_still_counts_the_call() -> None:
+def test_llm_failure_after_reservation_is_logged_and_still_counts_the_call(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     service, _, _, limiter = make_service(llm=FakeLLM(error=LLMAPIError("api", 500)))
 
-    with pytest.raises(LLMAPIError):
-        service.generate("topic")
+    token = request_id_context.set("safe-test-request-id")
+    try:
+        with caplog.at_level(logging.INFO, logger="app.services.report"):
+            with pytest.raises(LLMAPIError):
+                service.generate("SENSITIVE_QUERY")
+    finally:
+        request_id_context.reset(token)
 
+    assert (
+        "event=report_llm_stage_reached request_id=safe-test-request-id"
+        in caplog.text
+    )
+    assert (
+        "event=llm_provider_failed request_id=safe-test-request-id "
+        "exception_class=LLMAPIError status_code=500"
+    ) in caplog.text
+    assert "SENSITIVE_QUERY" not in caplog.text
+    assert "api" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
     assert limiter.reservations == 1
 
 

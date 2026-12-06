@@ -12,6 +12,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
+from app.diagnostics import get_http_status_code, request_id_context
 from app.services.extraction import ExtractedPage, PageExtractor
 from app.services.search import (
     MAX_RESULTS_LIMIT,
@@ -81,7 +82,9 @@ class ResearchService:
         extracted_count = sum(s.status is SourceStatus.EXTRACTED for s in sources)
         failed_count = sum(s.status is SourceStatus.FAILED for s in sources)
         logger.info(
-            "event=research_extraction_completed search_results=%d extracted_pages=%d extraction_failures=%d",
+            "event=research_extraction_completed request_id=%s "
+            "search_results=%d extracted_pages=%d extraction_failures=%d",
+            request_id_context.get(),
             len(sources),
             extracted_count,
             failed_count,
@@ -93,8 +96,11 @@ class ResearchService:
             page = self._extractor.extract(result.url)
         except Exception as exc:  # one bad page must not abort the whole run
             logger.warning(
-                "event=page_extraction_failed exception_class=%s",
+                "event=page_extraction_failed request_id=%s exception_class=%s "
+                "status_code=%s",
+                request_id_context.get(),
                 type(exc).__name__,
+                get_http_status_code(exc),
             )
             return ResearchSource(
                 search_result=result,

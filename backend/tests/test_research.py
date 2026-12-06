@@ -5,6 +5,7 @@ from unittest.mock import Mock, call
 
 import pytest
 
+from app.diagnostics import request_id_context
 from app.services import research as research_module
 from app.services.extraction import (
     BlockedURLError,
@@ -183,21 +184,27 @@ def test_extraction_logs_counts_and_exception_classes_without_sensitive_values(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     result = make_result(0)
-    exception_message = "SENSITIVE_EXCEPTION_MESSAGE"
-    service, _, _ = build([result], {result.url: RuntimeError(exception_message)})
+    service, _, _ = build([result], {result.url: PageHTTPError(403)})
 
-    with caplog.at_level(logging.INFO, logger="app.services.research"):
-        outcome = service.research("SENSITIVE_QUERY")
+    token = request_id_context.set("safe-test-request-id")
+    try:
+        with caplog.at_level(logging.INFO, logger="app.services.research"):
+            outcome = service.research("SENSITIVE_QUERY")
+    finally:
+        request_id_context.reset(token)
 
     assert len(outcome.failed_sources) == 1
-    assert "event=page_extraction_failed exception_class=RuntimeError" in caplog.text
     assert (
-        "event=research_extraction_completed search_results=1 "
+        "event=page_extraction_failed request_id=safe-test-request-id "
+        "exception_class=PageHTTPError status_code=403"
+    ) in caplog.text
+    assert (
+        "event=research_extraction_completed request_id=safe-test-request-id "
+        "search_results=1 "
         "extracted_pages=0 extraction_failures=1"
     ) in caplog.text
     assert "SENSITIVE_QUERY" not in caplog.text
     assert result.url not in caplog.text
-    assert exception_message not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
 
 
@@ -211,7 +218,7 @@ def test_empty_search_logs_zero_extraction_failures(
 
     assert outcome.sources == []
     assert (
-        "event=research_extraction_completed search_results=0 "
+        "event=research_extraction_completed request_id=- search_results=0 "
         "extracted_pages=0 extraction_failures=0"
     ) in caplog.text
     assert "SENSITIVE_QUERY" not in caplog.text

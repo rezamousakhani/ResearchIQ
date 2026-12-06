@@ -17,7 +17,8 @@ import logging
 
 from pydantic import BaseModel, ConfigDict
 
-from app.services.llm import LLMService, TokenUsage
+from app.diagnostics import get_http_status_code, request_id_context
+from app.services.llm import LLMError, LLMService, TokenUsage
 from app.services.research import ResearchService, ResearchSource, SourceStatus
 from app.services.usage import UsageLimiter
 
@@ -156,7 +157,9 @@ class ReportService:
         if not extracted:
             logger.warning(
                 "event=report_generation_aborted reason=no_extracted_sources "
-                "search_results=%d extracted_pages=%d extraction_failures=%d",
+                "request_id=%s search_results=%d extracted_pages=%d "
+                "extraction_failures=%d",
+                request_id_context.get(),
                 len(research.sources),
                 len(extracted),
                 len(research.failed_sources),
@@ -167,12 +170,26 @@ class ReportService:
         user_prompt = build_user_prompt(research.query, language, extracted)
 
         self._usage.reserve_llm_call()  # immediately before the LLM call
-        response = self._llm.generate(
-            user_prompt,
-            system_prompt=system_prompt,
-            temperature=REPORT_TEMPERATURE,
-            max_tokens=REPORT_MAX_TOKENS,
+        logger.info(
+            "event=report_llm_stage_reached request_id=%s",
+            request_id_context.get(),
         )
+        try:
+            response = self._llm.generate(
+                user_prompt,
+                system_prompt=system_prompt,
+                temperature=REPORT_TEMPERATURE,
+                max_tokens=REPORT_MAX_TOKENS,
+            )
+        except LLMError as exc:
+            logger.warning(
+                "event=llm_provider_failed request_id=%s exception_class=%s "
+                "status_code=%s",
+                request_id_context.get(),
+                type(exc).__name__,
+                get_http_status_code(exc),
+            )
+            raise
         return ResearchReport(
             query=research.query,
             language=language,

@@ -10,6 +10,8 @@ from ddgs import DDGS
 from ddgs.exceptions import DDGSException, TimeoutException
 from pydantic import BaseModel, ConfigDict
 
+from app.diagnostics import get_http_status_code, request_id_context
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_RESULTS = 5
@@ -95,7 +97,9 @@ class SearchService:
             raw_results = self._fetch(attempt_query, limit)
             results = self._normalize_all(raw_results, limit)
             logger.info(
-                "event=search_attempt_completed attempt=%d raw_results=%d usable_results=%d",
+                "event=search_attempt_completed request_id=%s attempt=%d "
+                "raw_results=%d usable_results=%d",
+                request_id_context.get(),
                 attempt_number,
                 len(raw_results),
                 len(results),
@@ -112,8 +116,11 @@ class SearchService:
             return self._text_search(query, limit) or []
         except (TimeoutException, TimeoutError) as exc:
             logger.warning(
-                "event=search_provider_failed exception_class=%s",
+                "event=search_provider_failed request_id=%s exception_class=%s "
+                "status_code=%s",
+                request_id_context.get(),
                 type(exc).__name__,
+                get_http_status_code(exc),
             )
             raise SearchTimeoutError("The search provider timed out.") from exc
         except DDGSException as exc:
@@ -124,20 +131,29 @@ class SearchService:
                 )
                 return []
             logger.warning(
-                "event=search_provider_failed exception_class=%s",
+                "event=search_provider_failed request_id=%s exception_class=%s "
+                "status_code=%s",
+                request_id_context.get(),
                 type(exc).__name__,
+                get_http_status_code(exc),
             )
             raise SearchProviderError("The search provider returned an error.") from exc
         except OSError as exc:
             logger.warning(
-                "event=search_provider_failed exception_class=%s",
+                "event=search_provider_failed request_id=%s exception_class=%s "
+                "status_code=%s",
+                request_id_context.get(),
                 type(exc).__name__,
+                get_http_status_code(exc),
             )
             raise SearchProviderError("A network error occurred during search.") from exc
         except Exception as exc:
             logger.warning(
-                "event=search_provider_failed exception_class=%s",
+                "event=search_provider_failed request_id=%s exception_class=%s "
+                "status_code=%s",
+                request_id_context.get(),
                 type(exc).__name__,
+                get_http_status_code(exc),
             )
             raise SearchProviderError("An unexpected search error occurred.") from exc
 

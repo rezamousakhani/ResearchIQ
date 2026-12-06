@@ -4,14 +4,20 @@ Test-only routes (`/protected`, `/llm`) are added to each test app; the real app
 has no research endpoint yet. A fake clock drives time; nothing touches the network.
 """
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from typing import Any
 
+import httpx
 from fastapi import Depends
 from fastapi.testclient import TestClient
 
 from app.api.protection import VISITOR_COOKIE, get_usage_limiter
 from app.config import Settings
+from app.diagnostics import request_id_context
 from app.main import create_app
 from app.services.usage import UsageLimiter
 
@@ -48,6 +54,10 @@ def make_app(clock: FakeClock, **overrides: Any):  # type: ignore[no-untyped-def
     def llm(usage: UsageLimiter = Depends(get_usage_limiter)) -> dict[str, bool]:
         usage.reserve_llm_call()
         return {"ok": True}
+
+    @app.get("/request-id")
+    def request_id() -> dict[str, str]:
+        return {"request_id": request_id_context.get()}
 
     return app, limiter
 
@@ -90,6 +100,70 @@ def test_exempt_requests_do_not_consume_the_quota() -> None:
         client.get("/health")
 
     assert client.get("/protected").status_code == 200
+
+
+def test_protected_request_has_a_correlated_generated_request_id() -> None:
+    response = make_client().get(
+        "/request-id", headers={"X-Request-ID": "untrusted-client-value"}
+    )
+
+    request_id = response.headers["x-request-id"]
+    assert len(request_id) == 32
+    assert request_id != "untrusted-client-value"
+    assert response.json() == {"request_id": request_id}
+
+
+def test_concurrent_requests_keep_request_ids_isolated() -> None:
+    app, _ = make_app(FakeClock())
+    rendezvous = Barrier(2)
+
+    @app.get("/concurrent-request-id")
+    def concurrent_request_id() -> dict[str, str]:
+        rendezvous.wait(timeout=5)
+        return {"request_id": request_id_context.get()}
+
+    def request_id() -> tuple[str, str]:
+        with TestClient(app) as client:
+            response = client.get("/concurrent-request-id")
+            return response.headers["x-request-id"], response.json()["request_id"]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(request_id)
+        second = executor.submit(request_id)
+        first_header, first_context = first.result(timeout=10)
+        second_header, second_context = second.result(timeout=10)
+
+    assert first_header != second_header
+    assert first_context == first_header
+    assert second_context == second_header
+
+
+def test_request_id_context_resets_after_request_exception() -> None:
+    app, _ = make_app(FakeClock())
+
+    @app.get("/explode")
+    async def explode() -> None:
+        raise RuntimeError("expected test exception")
+
+    async def exercise_requests() -> None:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=True)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            try:
+                await client.get("/explode")
+            except RuntimeError as exc:
+                assert str(exc) == "expected test exception"
+            else:
+                raise AssertionError("The test endpoint should raise.")
+
+            assert request_id_context.get() == "-"
+            response = await client.get("/request-id")
+            assert response.json()["request_id"] == response.headers["x-request-id"]
+            assert request_id_context.get() == "-"
+
+    asyncio.run(exercise_requests())
+    assert Context().run(request_id_context.get) == "-"
 
 
 # --- rate limiting ----------------------------------------------------
